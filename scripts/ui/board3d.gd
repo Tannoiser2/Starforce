@@ -5,6 +5,7 @@ extends Node3D
 ##   stelle alla loro quota Zulu con lo stelo fino al piano, StarForce e StarGate.
 ## - Tactical Display: il volume di 91 esagoni × 11 livelli in cui si combatte nel gioco avanzato.
 ## Telecamera: trascina per ruotare, rotella o pizzico per avvicinare, tasto destro per spostare.
+## Con le dita: un dito sposta, due dita pizzicano, ruotano e, salendo o scendendo insieme, inclinano.
 ## Selezione: clic su un'unità, su una stella o su un esagono del piano.
 
 const D = preload("res://scripts/data/sf_data.gd")
@@ -57,7 +58,7 @@ var _drag := false
 var _drag_btn := 0
 var _press_pos := Vector2.ZERO
 var _moved := 0.0
-var _touches := {}
+var tocco := ToccoMappa.new()
 var input_locked := false      # true con le tendine (hotseat) aperte
 const DIST_MIN := 5.0
 const DIST_MAX := 140.0
@@ -251,30 +252,26 @@ func _input(ev: InputEvent) -> void:
 	if not is_visible_in_tree() or input_locked:
 		_drag = false
 		return
-	if ev is InputEventScreenTouch:
-		if ev.pressed:
-			if _over_gui(ev.position):
-				return
-			_touches[ev.index] = ev.position
-		else:
-			_touches.erase(ev.index)
-		return
-	if ev is InputEventScreenDrag:
-		if not _touches.has(ev.index):
+	if ev is InputEventScreenTouch or ev is InputEventScreenDrag:
+		# gesti con le dita (modulo comune ToccoMappa): un dito sposta, due dita pizzicano, ruotano
+		# nello stesso verso delle dita e, salendo o scendendo insieme, inclinano la vista;
+		# dopo un gesto a due dita il dito rimasto non sposta la mappa finché non si staccano tutte
+		if ev is InputEventScreenTouch and ev.pressed and _over_gui(ev.position):
 			return
-		if _touches.size() >= 2:
-			var old: Vector2 = _touches[ev.index]
-			var other := Vector2.ZERO
-			for k in _touches:
-				if k != ev.index:
-					other = _touches[k]
-			var d0 := old.distance_to(other)
-			var d1: float = ev.position.distance_to(other)
-			if d0 > 1.0:
-				dist = clampf(dist * d0 / maxf(d1, 1.0), DIST_MIN, DIST_MAX)
-			# due dita che scorrono insieme spostano la vista (metà del movimento: il punto medio)
-			_pan((ev.position - old) * 0.5)
-			_touches[ev.index] = ev.position
+		if ev is InputEventScreenDrag and not tocco.tocchi.has(ev.index):
+			return
+		var g := tocco.evento(ev)
+		if g["clic"] and not _over_gui(g["centro"]):
+			_click(g["centro"])
+		dist = clampf(dist / g["zoom"], DIST_MIN, DIST_MAX)
+		yaw += g["ruota"]                 # la mappa gira come le dita
+		if not top_view:
+			pitch = clampf(pitch - g["inclina"] * 0.004, PITCH_MIN, PITCH_MAX)  # dita che salgono: vista più radente
+		if g["sposta"] != Vector2.ZERO:
+			_pan(g["sposta"])
+		return
+	# il mouse finto generato dal tocco è già gestito qui sopra come tocco
+	if ToccoMappa.mouse_finto(ev):
 		return
 	if ev is InputEventMagnifyGesture:
 		if not _over_gui(ev.position):
@@ -320,13 +317,13 @@ func _input(ev: InputEvent) -> void:
 				_moved = 0.0
 			elif _drag and ev.button_index == _drag_btn:
 				_drag = false
-				if ev.button_index == MOUSE_BUTTON_LEFT and _moved < 8.0 and _touches.size() <= 1 and not _over_gui(ev.position):
+				if ev.button_index == MOUSE_BUTTON_LEFT and _moved < 8.0 and not _over_gui(ev.position):
 					_click(ev.position)
 	elif ev is InputEventMouseMotion:
 		if _drag and ev.button_mask == 0:
 			# il rilascio è andato perso (fuori dalla finestra): si chiude il trascinamento
 			_drag = false
-		if _drag and _touches.size() <= 1:
+		if _drag:
 			_moved += ev.relative.length()
 			if _moved > 6.0:
 				if _drag_btn == MOUSE_BUTTON_LEFT and not ev.shift_pressed:
